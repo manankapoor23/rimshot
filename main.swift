@@ -317,10 +317,13 @@ enum BarAction {
     case key(CGKeyCode, CGEventFlags)
     case media(Int32)
     case open(String)
+    case command(String, [String])
+    case lowPower
     case slider(up: Int32, down: Int32)
 }
 
 struct BarItem {
+    let id: String          // stable, saved in the layout
     let title: String
     let short: String
     let symbol: String?
@@ -330,29 +333,75 @@ struct BarItem {
         if case .slider = action { return true }
         return false
     }
+
+    // Toggles show their current state: Low Power Mode turns into a yellow, low battery.
+    var isOn: Bool {
+        if case .lowPower = action { return LowPowerMode.isOn }
+        return false
+    }
+
+    var currentSymbol: String? { isOn ? "battery.25percent" : symbol }
 }
 
-let BAR_ITEMS: [BarItem] = [
-    BarItem(title: "esc", short: "esc", symbol: nil, action: .key(53, [])),
-    BarItem(title: "Brightness", short: "Bright", symbol: "sun.max.fill",
+// Every button the bar can show. The saved layout is a list of these IDs, so never rename one.
+let BAR_CATALOG: [BarItem] = [
+    BarItem(id: "esc", title: "esc", short: "esc", symbol: nil, action: .key(53, [])),
+    BarItem(id: "brightness", title: "Brightness", short: "Bright", symbol: "sun.max.fill",
             action: .slider(up: KEY_BRIGHTNESS_UP, down: KEY_BRIGHTNESS_DOWN)),
-    BarItem(title: "Keyboard Light", short: "Kbd", symbol: "light.max",
+    BarItem(id: "keyboardLight", title: "Keyboard Light", short: "Kbd", symbol: "light.max",
             action: .slider(up: KEY_ILLUMINATION_UP, down: KEY_ILLUMINATION_DOWN)),
-    BarItem(title: "Mission Control", short: "Mission", symbol: "rectangle.3.group",
+    BarItem(id: "missionControl", title: "Mission Control", short: "Mission", symbol: "rectangle.3.group",
             action: .open("/System/Applications/Mission Control.app")),
-    BarItem(title: "Screenshot", short: "Shot", symbol: "camera.viewfinder",
+    BarItem(id: "screenshot", title: "Screenshot", short: "Shot", symbol: "camera.viewfinder",
             action: .open("/System/Applications/Utilities/Screenshot.app")),
-    BarItem(title: "Play / Pause", short: "Play", symbol: "playpause.fill", action: .media(KEY_PLAY)),
-    BarItem(title: "Volume", short: "Vol", symbol: "speaker.wave.2.fill",
+    BarItem(id: "playPause", title: "Play / Pause", short: "Play", symbol: "playpause.fill", action: .media(KEY_PLAY)),
+    BarItem(id: "volume", title: "Volume", short: "Vol", symbol: "speaker.wave.2.fill",
             action: .slider(up: KEY_SOUND_UP, down: KEY_SOUND_DOWN)),
-    BarItem(title: "Mute", short: "Mute", symbol: "speaker.slash.fill", action: .media(KEY_MUTE)),
+    BarItem(id: "mute", title: "Mute", short: "Mute", symbol: "speaker.slash.fill", action: .media(KEY_MUTE)),
+    BarItem(id: "lowPower", title: "Low Power Mode", short: "LowPwr", symbol: "battery.100percent", action: .lowPower),
+    BarItem(id: "previous", title: "Previous Track", short: "Prev", symbol: "backward.fill", action: .media(KEY_PREVIOUS)),
+    BarItem(id: "next", title: "Next Track", short: "Next", symbol: "forward.fill", action: .media(KEY_NEXT)),
+    BarItem(id: "spotlight", title: "Spotlight", short: "Search", symbol: "magnifyingglass",
+            action: .key(49, .maskCommand)),
+    BarItem(id: "emoji", title: "Emoji & Symbols", short: "Emoji", symbol: "face.smiling",
+            action: .key(49, [.maskCommand, .maskControl])),
+    BarItem(id: "lock", title: "Lock Screen", short: "Lock", symbol: "lock.fill",
+            action: .key(12, [.maskCommand, .maskControl])),
+    BarItem(id: "displaySleep", title: "Sleep Display", short: "Sleep", symbol: "moon.zzz.fill",
+            action: .command("/usr/bin/pmset", ["displaysleepnow"])),
 ]
+
+// The user's button order, saved as catalog IDs.
+enum TouchBarLayout {
+    static let key = "barLayout"
+    static let defaultIDs = ["esc", "brightness", "keyboardLight", "missionControl",
+                             "screenshot", "playPause", "volume", "mute"]
+    static let minCount = 3
+    static let maxCount = 12
+
+    static func item(_ id: String) -> BarItem? { BAR_CATALOG.first { $0.id == id } }
+
+    static func ids() -> [String] {
+        let saved = (UserDefaults.standard.stringArray(forKey: key) ?? defaultIDs).filter { item($0) != nil }
+        return saved.count >= minCount ? Array(saved.prefix(maxCount)) : defaultIDs
+    }
+
+    static func items() -> [BarItem] { ids().compactMap(item) }
+
+    static func save(_ ids: [String]) {
+        if ids == defaultIDs {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else {
+            UserDefaults.standard.set(ids, forKey: key)
+        }
+    }
+}
 
 // esc and F1–F12 while Fn (Globe) is held, like the Touch Bar.
 let FN_KEY_CODES: [CGKeyCode] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
-let FN_ITEMS: [BarItem] = [BarItem(title: "esc", short: "esc", symbol: nil, action: .key(53, []))]
+let FN_ITEMS: [BarItem] = [TouchBarLayout.item("esc")!]
     + FN_KEY_CODES.enumerated().map { i, code in
-        BarItem(title: "F\(i + 1)", short: "F\(i + 1)", symbol: nil, action: .key(code, .maskSecondaryFn))
+        BarItem(id: "f\(i + 1)", title: "F\(i + 1)", short: "F\(i + 1)", symbol: nil, action: .key(code, .maskSecondaryFn))
     }
 
 enum Keys {
@@ -371,7 +420,73 @@ func perform(_ item: BarItem) {
     case let .key(key, flags): Keys.press(key, flags: flags)
     case let .media(key): MediaKeys.press(key)
     case let .open(path): NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    case let .command(path, args): _ = try? Process.run(URL(fileURLWithPath: path), arguments: args)
+    case .lowPower: LowPowerMode.toggle()
     case .slider: break
+    }
+}
+
+// Apple's own Low Power Mode switch is a private API that rejects ordinary apps, and pmset needs
+// an admin password. Shortcuts can toggle it with no password, so Rimshot runs a shortcut the
+// user makes once, and falls back to pmset with the admin password dialog until it exists.
+enum LowPowerMode {
+    static let shortcutName = "Rimshot Low Power"
+
+    static var isOn: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
+
+    static func toggle() {
+        let value = isOn ? 0 : 1
+        DispatchQueue.global(qos: .userInitiated).async {
+            let run = Process()
+            run.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
+            run.arguments = ["run", shortcutName]
+            run.standardOutput = FileHandle.nullDevice
+            run.standardError = FileHandle.nullDevice
+            if (try? run.run()) != nil {
+                run.waitUntilExit()
+                if run.terminationStatus == 0 { return }
+            }
+            DispatchQueue.main.async { offerSetup(value) }
+        }
+    }
+
+    private static func offerSetup(_ value: Int) {
+        let alert = NSAlert()
+        alert.messageText = "Switch Low Power Mode without a password"
+        alert.informativeText = """
+            macOS only lets Shortcuts or an administrator change Low Power Mode. Make this shortcut once \
+            and Rimshot will use it from then on:
+
+            1. In Shortcuts, click + to make a new shortcut.
+            2. Add the action “Set Low Power Mode” and change “Turn” to “Toggle”.
+            3. Name the shortcut “\(shortcutName)” (it's copied to your clipboard).
+            """
+        alert.addButton(withTitle: "Open Shortcuts")
+        alert.addButton(withTitle: "Use Password This Time")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(shortcutName, forType: .string)
+            NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Shortcuts.app"))
+        case .alertSecondButtonReturn:
+            setWithPassword(value)
+        default:
+            break
+        }
+    }
+
+    private static func setWithPassword(_ value: Int) {
+        let script = "do shell script \"/usr/bin/pmset -a lowpowermode \(value)\" "
+            + "with prompt \"Rimshot wants to turn Low Power Mode \(value == 1 ? "on" : "off").\" "
+            + "with administrator privileges"
+        // A separate process, so the password dialog never blocks the click tap on the main thread.
+        do {
+            try Process.run(URL(fileURLWithPath: "/usr/bin/osascript"), arguments: ["-e", script])
+        } catch {
+            NSLog("Rimshot: Low Power Mode failed: %@", error.localizedDescription)
+        }
     }
 }
 
@@ -402,6 +517,7 @@ final class Gestures {
     private var fingerID: Int32 = 0
     private var zone = Zone.none
     private var settings = Settings.load()
+    private var bar = TouchBarLayout.items()
     private var startPos = MTPoint(x: 0, y: 0)
     private var lastPos = MTPoint(x: 0, y: 0)
     private var anchorX: Float = 0
@@ -484,6 +600,7 @@ final class Gestures {
     private func begin(_ touch: MTTouch, device: UnsafeMutableRawPointer?, now: Double) {
         self.device = device
         settings = Settings.load()
+        bar = TouchBarLayout.items()
         let p = touch.normalized.pos
         zone = zoneFor(p)
         if DEBUG { NSLog("Rimshot: down at (%.3f, %.3f) zone=%@", p.x, p.y, "\(zone)") }
@@ -570,7 +687,7 @@ final class Gestures {
         }
 
         let fn = CGEventSource.flagsState(.combinedSessionState).contains(.maskSecondaryFn)
-        let items = fn ? FN_ITEMS : BAR_ITEMS
+        let items = fn ? FN_ITEMS : bar
         let index = min(items.count - 1, max(0, Int(p.x * Float(items.count))))
         barCancelling = p.y < 1 - BAR_CANCEL_DEPTH
 
@@ -692,7 +809,7 @@ final class Gestures {
             if barCancelling {
                 report("Touch Bar: cancelled")
             } else if barSliderItem == nil && !barFired && barIndex >= 0 {
-                fire((barFn ? FN_ITEMS : BAR_ITEMS)[barIndex])
+                fire((barFn ? FN_ITEMS : bar)[barIndex])
             }
             hideBar()
             DispatchQueue.main.async { Cursor.release() }
@@ -753,7 +870,7 @@ final class Gestures {
             // Clicking while the bar is up presses the highlighted button.
             if barSliderItem == nil && !barCancelling && !barFired && barIndex >= 0 {
                 barFired = true
-                fire((barFn ? FN_ITEMS : BAR_ITEMS)[barIndex])
+                fire((barFn ? FN_ITEMS : bar)[barIndex])
             }
             return true
         }
@@ -896,7 +1013,7 @@ final class TouchBarView: NSView {
     var state = BarState()
 
     override func draw(_ dirtyRect: NSRect) {
-        let items = state.fn ? FN_ITEMS : BAR_ITEMS
+        let items = state.fn ? FN_ITEMS : TouchBarLayout.items()
         let inner = bounds.insetBy(dx: 8, dy: 8)
         if state.slider, items.indices.contains(state.index) {
             drawSlider(items[state.index], in: inner)
@@ -919,7 +1036,8 @@ final class TouchBarView: NSView {
                 NSColor.white.withAlphaComponent(0.18 + 0.17 * f).setFill()
                 NSBezierPath(roundedRect: glow, xRadius: 9 * f, yRadius: 9 * f).fill()
             }
-            let color: NSColor = selected ? .white : NSColor.labelColor.withAlphaComponent(state.cancelling ? 0.3 : 0.85)
+            let idle = item.isOn ? NSColor.systemYellow : NSColor.labelColor
+            let color: NSColor = selected ? .white : idle.withAlphaComponent(state.cancelling ? 0.3 : 0.85)
             let caption: String? = !selected ? nil
                 : state.pressed ? "✓ done" : (item.isSlider ? "hold to adjust" : (state.charge > 0 ? "hold…" : nil))
             drawContent(item, in: r, color: color, caption: caption)
@@ -973,7 +1091,7 @@ final class TouchBarView: NSView {
 
     private func drawContent(_ item: BarItem, in r: NSRect, color: NSColor, caption: String?) {
         let lift: CGFloat = caption == nil ? 0 : 6
-        if let symbol = item.symbol, let image = symbolImage(symbol, color: color) {
+        if let symbol = item.currentSymbol, let image = symbolImage(symbol, color: color) {
             image.draw(in: NSRect(x: r.midX - image.size.width / 2, y: r.midY - image.size.height / 2 + lift,
                                   width: image.size.width, height: image.size.height))
         } else {
@@ -997,6 +1115,388 @@ final class TouchBarView: NSView {
         ])
         let sz = str.size()
         str.draw(at: NSPoint(x: alignLeft ? point.x : point.x - sz.width / 2, y: point.y - sz.height / 2))
+    }
+}
+
+// MARK: - Customize Touch Bar
+
+var customizer: CustomizeController?
+
+extension NSPasteboard.PasteboardType {
+    static let barItem = NSPasteboard.PasteboardType("dev.rimshot.baritem")
+}
+
+// How a button looks in the editor and the palette.
+enum ButtonArt {
+    static func draw(_ item: BarItem, in r: NSRect, fill: NSColor, ink: NSColor, label: String?) {
+        fill.setFill()
+        NSBezierPath(roundedRect: r, xRadius: 9, yRadius: 9).fill()
+        let lift: CGFloat = label == nil ? 0 : 7
+        let config = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [ink]))
+        if let name = item.currentSymbol,
+           let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+            image.draw(in: NSRect(x: r.midX - image.size.width / 2, y: r.midY - image.size.height / 2 + lift,
+                                  width: image.size.width, height: image.size.height))
+        } else {
+            text(item.title, at: NSPoint(x: r.midX, y: r.midY + lift), size: 14, weight: .semibold, color: ink)
+        }
+        if let label {
+            text(label, at: NSPoint(x: r.midX, y: r.minY + 10), size: 10, weight: .medium,
+                 color: ink.withAlphaComponent(0.7))
+        }
+    }
+
+    static func image(_ item: BarItem, size: NSSize, label: String?) -> NSImage {
+        NSImage(size: size, flipped: false) { rect in
+            draw(item, in: rect, fill: .controlAccentColor, ink: .white, label: label)
+            return true
+        }
+    }
+
+    private static func text(_ string: String, at point: NSPoint, size: CGFloat, weight: NSFont.Weight, color: NSColor) {
+        let str = NSAttributedString(string: string, attributes: [
+            .font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color,
+        ])
+        let sz = str.size()
+        str.draw(at: NSPoint(x: point.x - sz.width / 2, y: point.y - sz.height / 2))
+    }
+}
+
+// The bar being edited. Drag a button sideways to move it, or off the bar to remove it.
+final class BarEditorView: NSView, NSDraggingSource {
+    var ids: [String] = [] { didSet { needsDisplay = true } }
+    var onChange: (([String]) -> Void)?
+
+    private var dragIndex: Int?     // the bar button being dragged
+    private var dropIndex: Int?     // where the dragged button would land
+    private var downPoint: NSPoint?
+    private var downIndex: Int?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        registerForDraggedTypes([.barItem])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var inner: NSRect { bounds.insetBy(dx: 8, dy: 8) }
+
+    // The dragged button is lifted out, and a gap opens where it would land.
+    private var shown: [String?] {
+        var list: [String?] = ids
+        if let dragIndex { list.remove(at: dragIndex) }
+        if let dropIndex { list.insert(nil, at: min(dropIndex, list.count)) }
+        return list
+    }
+
+    private func slot(_ i: Int, of n: Int) -> NSRect {
+        let width = inner.width / CGFloat(max(n, 1))
+        return NSRect(x: inner.minX + CGFloat(i) * width, y: inner.minY, width: width, height: inner.height)
+            .insetBy(dx: 3, dy: 0)
+    }
+
+    private func label(_ item: BarItem) -> String? { item.symbol == nil ? nil : item.short }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 16, yRadius: 16).fill()
+        let list = shown
+        for (i, id) in list.enumerated() {
+            let r = slot(i, of: list.count)
+            if let id, let item = TouchBarLayout.item(id) {
+                ButtonArt.draw(item, in: r, fill: NSColor(white: 1, alpha: 0.13),
+                               ink: item.isOn ? .systemYellow : .white, label: label(item))
+            } else {
+                NSColor.controlAccentColor.withAlphaComponent(0.4).setFill()
+                NSBezierPath(roundedRect: r, xRadius: 9, yRadius: 9).fill()
+            }
+        }
+    }
+
+    private func index(at p: NSPoint) -> Int? {
+        guard inner.contains(p), !ids.isEmpty else { return nil }
+        return min(ids.count - 1, Int((p.x - inner.minX) / (inner.width / CGFloat(ids.count))))
+    }
+
+    private func commit(_ list: [String]) {
+        ids = list
+        onChange?(list)
+    }
+
+    func remove(at i: Int) {
+        guard ids.count > TouchBarLayout.minCount else { NSSound.beep(); return }
+        var list = ids
+        list.remove(at: i)
+        commit(list)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        downPoint = p
+        downIndex = index(at: p)
+        if event.clickCount == 2, let i = downIndex {
+            downPoint = nil
+            remove(at: i)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = downPoint, let i = downIndex, let item = TouchBarLayout.item(ids[i]) else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        guard hypot(p.x - start.x, p.y - start.y) > 3 else { return }
+        downPoint = nil
+
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(item.id, forType: .barItem)
+        let dragItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+        let r = slot(i, of: ids.count)
+        dragItem.setDraggingFrame(r, contents: ButtonArt.image(item, size: r.size, label: label(item)))
+        dragIndex = i
+        dropIndex = i
+        let session = beginDraggingSession(with: [dragItem], event: event, source: self)
+        // A button dragged off the bar is removed, so don't animate it back, unless the bar is at its minimum.
+        session.animatesToStartingPositionsOnCancelOrFail = ids.count <= TouchBarLayout.minCount
+        needsDisplay = true
+    }
+
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? .move : []
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        // Still set means it was dropped somewhere other than the bar: take it off.
+        let removed = dragIndex
+        dragIndex = nil
+        dropIndex = nil
+        if let removed { remove(at: removed) }
+        needsDisplay = true
+    }
+
+    override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation { draggingUpdated(info) }
+
+    override func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation {
+        guard let id = info.draggingPasteboard.string(forType: .barItem) else { return [] }
+        let fromBar = dragIndex != nil
+        if !fromBar && (ids.contains(id) || ids.count >= TouchBarLayout.maxCount) {
+            if dropIndex != nil { dropIndex = nil; needsDisplay = true }
+            return []
+        }
+        let p = convert(info.draggingLocation, from: nil)
+        let slots = ids.count + (fromBar ? 0 : 1)
+        let i = max(0, min(slots - 1, Int((p.x - inner.minX) / (inner.width / CGFloat(slots)))))
+        if dropIndex != i { dropIndex = i; needsDisplay = true }
+        return .move
+    }
+
+    override func draggingExited(_ info: NSDraggingInfo?) {
+        dropIndex = nil
+        needsDisplay = true
+    }
+
+    override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
+        guard let id = info.draggingPasteboard.string(forType: .barItem), let at = dropIndex else { return false }
+        var list = ids
+        if let from = dragIndex {
+            list.remove(at: from)
+            dragIndex = nil
+        }
+        list.insert(id, at: min(at, list.count))
+        dropIndex = nil
+        commit(list)
+        return true
+    }
+}
+
+// Every button there is. Drag one onto the bar, or double-click it to add it to the end.
+final class PaletteView: NSView, NSDraggingSource {
+    static let cell = NSSize(width: 104, height: 64)
+    static let gap: CGFloat = 8
+    static let columns = 6
+    static var size: NSSize {
+        let rows = (BAR_CATALOG.count + columns - 1) / columns
+        return NSSize(width: CGFloat(columns) * (cell.width + gap) - gap, height: CGFloat(rows) * (cell.height + gap) - gap)
+    }
+
+    var used: Set<String> = [] { didSet { needsDisplay = true } }
+    var full = false { didSet { needsDisplay = true } }
+    var onAdd: ((String) -> Void)?
+
+    private var downPoint: NSPoint?
+    private var downIndex: Int?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        registerForDraggedTypes([.barItem])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func frame(of i: Int) -> NSRect {
+        let col = i % Self.columns, row = i / Self.columns
+        return NSRect(x: CGFloat(col) * (Self.cell.width + Self.gap),
+                      y: bounds.height - CGFloat(row + 1) * Self.cell.height - CGFloat(row) * Self.gap,
+                      width: Self.cell.width, height: Self.cell.height)
+    }
+
+    private func available(_ item: BarItem) -> Bool { !used.contains(item.id) && !full }
+
+    override func draw(_ dirtyRect: NSRect) {
+        for (i, item) in BAR_CATALOG.enumerated() {
+            let free = available(item)
+            let ink: NSColor = !free ? .tertiaryLabelColor : (item.isOn ? .systemYellow : .labelColor)
+            ButtonArt.draw(item, in: frame(of: i), fill: NSColor.labelColor.withAlphaComponent(free ? 0.08 : 0.03),
+                           ink: ink, label: item.symbol == nil ? nil : item.title)
+        }
+    }
+
+    private func index(at p: NSPoint) -> Int? {
+        BAR_CATALOG.indices.first { frame(of: $0).contains(p) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        downPoint = p
+        downIndex = index(at: p)
+        if event.clickCount == 2, let i = downIndex {
+            downPoint = nil
+            onAdd?(BAR_CATALOG[i].id)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = downPoint, let i = downIndex, available(BAR_CATALOG[i]) else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        guard hypot(p.x - start.x, p.y - start.y) > 3 else { return }
+        downPoint = nil
+
+        let item = BAR_CATALOG[i]
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(item.id, forType: .barItem)
+        let dragItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+        let r = frame(of: i)
+        dragItem.setDraggingFrame(r, contents: ButtonArt.image(item, size: r.size,
+                                                               label: item.symbol == nil ? nil : item.title))
+        beginDraggingSession(with: [dragItem], event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? .move : []
+    }
+
+    // Bar buttons dropped back here are removed (the bar does the removing when its drag ends).
+    override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation {
+        guard let id = info.draggingPasteboard.string(forType: .barItem), used.contains(id) else { return [] }
+        return .move
+    }
+
+    override func performDragOperation(_ info: NSDraggingInfo) -> Bool { true }
+}
+
+final class CustomizeController: NSObject {
+    private let window: NSWindow
+    private let editor = BarEditorView()
+    private let palette = PaletteView()
+    private let status = NSTextField(labelWithString: "")
+
+    override init() {
+        let paletteSize = PaletteView.size
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: paletteSize.width + 56, height: 420),
+                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        super.init()
+        window.title = "Customize Touch Bar"
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+
+        let intro = NSTextField(wrappingLabelWithString:
+            "Drag buttons onto the Touch Bar. Drag them sideways to reorder, or off the bar to remove them. "
+            + "Double-clicking also adds or removes a button.")
+        intro.textColor = .secondaryLabelColor
+        let heading = NSTextField(labelWithString: "Available buttons")
+        heading.font = .systemFont(ofSize: 13, weight: .semibold)
+        status.textColor = .secondaryLabelColor
+        status.font = .systemFont(ofSize: 12)
+        let reset = NSButton(title: "Restore Default Set", target: self, action: #selector(restoreDefaults))
+        let done = NSButton(title: "Done", target: self, action: #selector(close))
+        done.keyEquivalent = "\r"
+
+        let content = NSView()
+        for view in [intro, editor, heading, palette, status, reset, done] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            intro.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            intro.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 28),
+            intro.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -28),
+            editor.topAnchor.constraint(equalTo: intro.bottomAnchor, constant: 16),
+            editor.leadingAnchor.constraint(equalTo: intro.leadingAnchor),
+            editor.trailingAnchor.constraint(equalTo: intro.trailingAnchor),
+            editor.heightAnchor.constraint(equalToConstant: 64),
+            heading.topAnchor.constraint(equalTo: editor.bottomAnchor, constant: 24),
+            heading.leadingAnchor.constraint(equalTo: intro.leadingAnchor),
+            palette.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 10),
+            palette.leadingAnchor.constraint(equalTo: intro.leadingAnchor),
+            palette.widthAnchor.constraint(equalToConstant: paletteSize.width),
+            palette.heightAnchor.constraint(equalToConstant: paletteSize.height),
+            reset.topAnchor.constraint(equalTo: palette.bottomAnchor, constant: 20),
+            reset.leadingAnchor.constraint(equalTo: intro.leadingAnchor, constant: -6),
+            reset.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
+            status.centerYAnchor.constraint(equalTo: reset.centerYAnchor),
+            status.leadingAnchor.constraint(equalTo: reset.trailingAnchor, constant: 12),
+            done.centerYAnchor.constraint(equalTo: reset.centerYAnchor),
+            done.trailingAnchor.constraint(equalTo: intro.trailingAnchor, constant: 6),
+            done.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
+        ])
+        window.contentView = content
+
+        editor.onChange = { [weak self] ids in
+            TouchBarLayout.save(ids)
+            self?.reload()
+        }
+        palette.onAdd = { [weak self] id in self?.add(id) }
+        NotificationCenter.default.addObserver(self, selector: #selector(powerChanged),
+                                               name: .NSProcessInfoPowerStateDidChange, object: nil)
+        reload()
+        window.center()
+    }
+
+    func show() {
+        reload()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func reload() {
+        let ids = TouchBarLayout.ids()
+        editor.ids = ids
+        palette.used = Set(ids)
+        palette.full = ids.count >= TouchBarLayout.maxCount
+        status.stringValue = "\(ids.count) of \(TouchBarLayout.maxCount) buttons. Hold fn for F1–F12."
+    }
+
+    private func add(_ id: String) {
+        var ids = TouchBarLayout.ids()
+        guard !ids.contains(id), ids.count < TouchBarLayout.maxCount else { NSSound.beep(); return }
+        ids.append(id)
+        TouchBarLayout.save(ids)
+        reload()
+    }
+
+    @objc private func restoreDefaults() {
+        TouchBarLayout.save(TouchBarLayout.defaultIDs)
+        reload()
+    }
+
+    @objc private func close() { window.close() }
+
+    @objc private func powerChanged() {
+        DispatchQueue.main.async { [weak self] in
+            self?.editor.needsDisplay = true
+            self?.palette.needsDisplay = true
+        }
     }
 }
 
@@ -1089,9 +1589,10 @@ final class TrackpadView: NSView {
             text("TOUCH BAR  ·  rest, slide, lift", at: NSPoint(x: top.midX, y: top.midY),
                  size: 10, color: keyboardColor)
             // Where each button sits once the bar is up (it spans the full width).
-            let n = BAR_ITEMS.count
+            let items = TouchBarLayout.items()
+            let n = items.count
             let labelY = 1 - EDGE_WIDTH - 0.035
-            for (i, item) in BAR_ITEMS.enumerated() {
+            for (i, item) in items.enumerated() {
                 let x = (Float(i) + 0.5) / Float(n)
                 text(item.short, at: point(MTPoint(x: x, y: labelY)), size: 9,
                      color: keyboardColor.withAlphaComponent(0.8), weight: .medium)
@@ -1266,6 +1767,9 @@ final class ViewerController: NSObject, NSWindowDelegate {
         window.title = "Rimshot Trackpad View"
         window.isReleasedWhenClosed = false
         window.level = .floating
+        // Follow the user to every Space, including full-screen apps, so it never hides behind one.
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.hidesOnDeactivate = false
         window.minSize = NSSize(width: 760, height: 480)
         window.delegate = self
 
@@ -1376,6 +1880,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         touchBarHUD = TouchBarHUD()
         _ = startClickTap()
         if CommandLine.arguments.contains("--viewer") { showViewer() }
+        if CommandLine.arguments.contains("--customize") { showCustomize() }
     }
 
     // The pixel-rim mark from the app icon as a template image: an 8x8 pixel square outline whose
@@ -1418,6 +1923,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(.separator())
         }
 
+        menu.addItem(item("Customize Touch Bar…", #selector(showCustomize)))
         menu.addItem(item("Show Trackpad View", #selector(showViewer)))
         menu.addItem(.separator())
 
@@ -1479,6 +1985,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } catch {
             NSLog("Rimshot: Open at Login failed: %@", error.localizedDescription)
         }
+    }
+
+    @objc private func showCustomize() {
+        if customizer == nil { customizer = CustomizeController() }
+        customizer?.show()
     }
 
     @objc private func showViewer() {

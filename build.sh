@@ -50,5 +50,15 @@ EOF
 # The icon is pre-built; regenerate it with design/icons/make-icns.sh.
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
-codesign --force --sign - "$APP"
+# Sign with a stable identity when one is in the keychain, so macOS keeps the Accessibility
+# grant across updates. Ad-hoc signatures change with every build and invalidate it.
+IDENTITY="${RIMSHOT_SIGN_IDENTITY:-Rimshot Code Signing}"
+HASH=$(security find-identity -p codesigning 2>/dev/null | awk -v n="\"$IDENTITY\"" 'index($0, n) { print $2; exit }')
+if [ -n "$HASH" ]; then
+  codesign --force --sign "$HASH" "$APP"
+  echo "Signed with \"$IDENTITY\""
+else
+  codesign --force --sign - "$APP"
+  echo "Signed ad hoc (no \"$IDENTITY\" identity found)"
+fi
 echo "Built $APP"

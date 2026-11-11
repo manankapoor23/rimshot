@@ -15,7 +15,7 @@
 <p align="center">
   <img alt="macOS 13+" src="https://img.shields.io/badge/macOS-13%2B-black?logo=apple">
   <img alt="Swift" src="https://img.shields.io/badge/Swift-native-F05138?logo=swift&logoColor=white">
-  <img alt="Size" src="https://img.shields.io/badge/size-~540%20KB-success">
+  <img alt="Size" src="https://img.shields.io/badge/size-~750%20KB-success">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue">
 </p>
 
@@ -51,6 +51,19 @@ Rest a finger on the top edge of your trackpad and a Touch Bar appears on screen
 
 **Hold <kbd>fn</kbd> / 🌐 while using the bar** and it switches to **esc and F1–F12**, just like the Touch Bar did.
 
+### Make it yours
+
+Choose **Customize Touch Bar…** from the menu bar menu and drag buttons in, around and out, just like macOS's own Touch Bar editor. Keep 3 to 12 buttons. Besides the defaults above, you can add:
+
+| | Button | What it does |
+|---|---|---|
+| 🔋 | **Low Power Mode** | Turns Low Power Mode on or off, and turns yellow while it's on. The first time, Rimshot walks you through a one-step shortcut named “Rimshot Low Power” in Shortcuts, so no password is needed. |
+| ⏮︎ ⏭︎ | **Previous / Next Track** | Skip back or forward |
+| 🔍 | **Spotlight** | Opens Spotlight |
+| ☺︎ | **Emoji & Symbols** | Opens the emoji picker |
+| 🔒 | **Lock Screen** | Locks your Mac |
+| 🌙 | **Sleep Display** | Turns the screen off |
+
 ## Better than the original
 
 - **You can feel it.** The Touch Bar was flat glass, so you had to look down. Rimshot gives a haptic tick on every button and a building rumble as a hold charges.
@@ -73,9 +86,9 @@ Two-finger scrolling, clicking and every other gesture work exactly as before.
 
 ## Tiny, native, yours to read
 
-- **Native Swift and AppKit.** The whole app is about 540 KB and uses about 30 MB of memory. No Electron.
+- **Native Swift and AppKit.** The whole app is about 750 KB and uses about 30 MB of memory. No Electron.
 - **0% CPU when idle.** Rimshot wakes up only when you touch the trackpad. The bar exists only while your finger is on the edge.
-- **Open source.** Rimshot needs Accessibility permission, so you should be able to see what it does: it's about 1,300 lines of Swift in one file.
+- **Open source.** Rimshot needs Accessibility permission, so you should be able to see what it does: it's about 2,000 lines of Swift in one file.
 
 ## Install
 
@@ -114,6 +127,7 @@ A slider icon appears in your menu bar. There's no Dock icon.
 
 Everything lives in the menu bar menu:
 
+- **Customize Touch Bar…**: choose and order your buttons.
 - **Top Edge** and **Touch Bar**: turn Touch Bar off to make the top edge a plain keyboard light slider instead.
 - **Haptic Feedback**: the ticks and the charge-up rumble.
 - **Media Strip** and **Tap to Play**: track controls on the bottom edge, off by default.
@@ -129,7 +143,7 @@ Choose **Show Trackpad View** from the menu to open a live, to-scale map of your
 - **Private framework.** Rimshot reads raw touch data through a private Apple framework, `MultitouchSupport`. That's the only way to see where fingers are, but it means a future macOS update could break it. If that happens, please [open an issue](https://github.com/manankapoor23/rimshot/issues).
 - **Simulated keys.** Brightness and keyboard light work by simulating the hardware keys, which may not work on every Mac model or with external displays.
 - **Fn/Globe.** Depending on your settings, releasing <kbd>fn</kbd> / 🌐 after using the F-keys may also open the emoji picker.
-- **After a rebuild,** macOS may stop trusting the app. Remove Rimshot from the Accessibility list, add it back, and relaunch.
+- **Updating from 0.1.1 or earlier?** Those builds had a signature that changed with every version, so macOS quietly stops trusting the new one. Remove Rimshot from the Accessibility list with −, add it back, and relaunch. Later updates keep the permission.
 
 ## Contributing
 

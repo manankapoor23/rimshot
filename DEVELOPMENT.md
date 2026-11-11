@@ -8,7 +8,7 @@ Everything you need to change, build and test Rimshot. For what the app does, se
 - Target macOS 13 Ventura or later (needed for `SMAppService`).
 - Build a single-binary menu bar app in Swift with AppKit. SwiftUI is fine for a settings window later, but the app has to launch through `NSApplication` with `.accessory` activation policy (no Dock icon).
 - The app is not sandboxed and not meant for the App Store. It uses a private framework.
-- Sign it ad hoc with `codesign --sign -`.
+- Sign it with the `Rimshot Code Signing` identity if it's in the keychain, or ad hoc otherwise.
 - Keep CPU usage near zero: no polling loops and no timers while idle.
 
 ## Files
@@ -16,7 +16,7 @@ Everything you need to change, build and test Rimshot. For what the app does, se
 ```
 rimshot/
 ├── main.swift       # entire app: multitouch bindings, gestures, Touch Bar, media keys, menu, Trackpad View
-├── build.sh         # compiles with swiftc, writes Info.plist, ad-hoc signs Rimshot.app
+├── build.sh         # compiles with swiftc, writes Info.plist, signs Rimshot.app
 ├── AppIcon.icns     # app icon, built from design/icons/12-pixel.svg by design/icons/make-icns.sh
 ├── design/icons/    # icon concepts, the icon render script, and AI image prompts
 ├── docs/            # the website (GitHub Pages) and README images
@@ -71,12 +71,15 @@ Posting these events requires Accessibility permission (`AXIsProcessTrustedWithO
 ### 4. Touch Bar (top edge)
 
 - A touch that starts on the top edge shows the bar only after `BAR_DWELL` of resting. Drifting down more than `2 × EDGE_WIDTH` before that drops the gesture as a cursor move.
-- Once the bar is up, the finger's x position across the **full trackpad width** picks a button (`BAR_ITEMS`, or `FN_ITEMS` while Fn/Globe is held). Each new button gets a haptic tick, and the cursor is frozen.
+- Once the bar is up, the finger's x position across the **full trackpad width** picks a button (the saved layout, or `FN_ITEMS` while Fn/Globe is held). Each new button gets a haptic tick, and the cursor is frozen.
 - Lift fires the highlighted button. A physical click while the bar is up fires it immediately. Sliding below `1 − BAR_CANCEL_DEPTH` cancels.
 - Holding still (within `BAR_HOLD_MOVE`) charges the button. Haptics fire at the `BAR_CHARGE_TICKS` fractions of `BAR_HOLD`, getting closer together and moving from `.alignment` to `.generic` to `.levelChange`. While charging, the highlighted button shows a glow that grows from its center to its edges. A full charge plays a double `.levelChange` and fires the button, or turns a slider button into a slider driven by `TOP_STEP` of horizontal travel.
 - Sliders stop at 0% and 100%. When a slider starts, `Levels.read(upKey:)` gets the real level: volume from CoreAudio (`kAudioHardwareServiceDeviceProperty_VirtualMainVolume` on the default output device), display brightness from the private `DisplayServicesGetBrightness`, and keyboard light from the private `KeyboardBrightnessClient` in CoreBrightness. `SliderLimit` then tracks it in the keys' own steps (1/16, or 1/64 with ⇧⌥), refuses steps past either end (one `.levelChange` bump, no key press, no tick), and re-reads the real level before refusing in case its estimate drifted. If a level can't be read, it falls back to allowing one full range of movement either way.
 - The overlay is a borderless, non-activating `NSPanel` (`TouchBarHUD`) that ignores the mouse. It's updated from `Gestures` only when its `BarState` changes.
-- Buttons are `BarItem`s with a `BarAction`: a virtual key code, a media key, an app to open, or a slider. Mission Control and Screenshot open their apps in `/System/Applications`.
+- Buttons are `BarItem`s with a stable `id` and a `BarAction`: a virtual key code, a media key, an app to open, a command to run, Low Power Mode, or a slider. Mission Control and Screenshot open their apps in `/System/Applications`. Every button lives in `BAR_CATALOG`; never rename an `id`, because layouts are saved by ID.
+- The layout is `TouchBarLayout`: an array of IDs under the `barLayout` default, with 3–12 buttons. Unknown IDs are dropped, and a layout that ends up too short falls back to the default set. `Gestures` reloads it at the start of each touch.
+- **Customize Touch Bar…** (`CustomizeController`) edits the layout. `BarEditorView` is both a drag source and a drag destination: dragging a button lifts it out and opens a gap where it would land. If the drag ends anywhere but the bar, the button is removed. `PaletteView` lists the whole catalog, dims buttons already on the bar, and adds a button on drag or double-click. Launch with `--customize` to open it straight away.
+- **Low Power Mode** has no public API. The private `_PMLowPowerMode` (LowPowerMode.framework) silently ignores apps without Apple's entitlement, and `pmset` needs root. Shortcuts' built-in Set Low Power Mode action can toggle it without a password, so `LowPowerMode.toggle()` runs `shortcuts run "Rimshot Low Power"`. If that shortcut doesn't exist, an alert explains how to make it, and offers a one-off `pmset` through `osascript … with administrator privileges`, run in a separate process so the password dialog never blocks the click tap. The button shows a yellow, low battery while it's on (`ProcessInfo.isLowPowerModeEnabled`).
 
 ### 5. Click swallowing
 
@@ -118,7 +121,7 @@ open /Applications/Rimshot.app
 
 Then turn on Rimshot under System Settings → Privacy & Security → Accessibility, and relaunch the app.
 
-Every rebuild changes the ad-hoc signature, so macOS may silently stop trusting the app. If it stops responding after a rebuild, remove it from the Accessibility list, add it back and relaunch.
+macOS ties the Accessibility grant to the app's designated requirement. An ad-hoc signature's requirement is the build's cdhash, so every rebuild silently loses the grant: the toggle still looks on, but key posting and the click tap stop working. `build.sh` signs with a self-signed `Rimshot Code Signing` identity when one is in the keychain (override with `RIMSHOT_SIGN_IDENTITY`). The requirement is then the certificate leaf, which stays the same across builds. Without that identity, remove Rimshot from the Accessibility list after each rebuild, add it back and relaunch.
 
 ---
 
@@ -160,6 +163,7 @@ Every rebuild changes the ad-hoc signature, so macOS may silently stop trusting 
 
 ## Roadmap
 
+- [x] A customizable Touch Bar layout (#1)
 - [ ] Custom Touch Bar buttons, including running a Shortcut
 - [ ] Per-app Touch Bar button sets
 - [ ] A settings window (SwiftUI) with sliders for the tuning constants
